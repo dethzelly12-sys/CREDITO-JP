@@ -1,0 +1,32 @@
+rules_version = '2';
+// El navegador NUNCA escribe: todas las escrituras las hace el backend (Admin SDK).
+// Estas reglas solo definen quién puede leer qué.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function me() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function active() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && me().active == true && me().revoked == false;
+    }
+    function ready() { return active() && me().mustChangePassword == false; }
+    function owner() { return ready() && me().role == 'superadmin'; }
+    function staff() { return ready() && me().role in ['superadmin', 'admin']; }
+    function mine() { return ready() && me().role == 'cobrador' && resource.data.assignedTo == request.auth.uid; }
+
+    match /users/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow read: if owner();
+    }
+    match /directory/{uid} { allow read: if staff(); }
+    match /settings/{id}   { allow read: if ready(); }
+    match /clients/{id}    { allow read: if staff() || mine(); }
+    match /financings/{id} { allow read: if staff() || mine(); }
+    match /payments/{id}   { allow read: if staff() || mine(); }
+    match /events/{id}     { allow read: if staff() || mine(); }
+    match /audit/{id}      { allow read: if owner(); }
+
+    // usernames, phones, meta y cualquier otra ruta: sin acceso desde el navegador.
+    match /{document=**} { allow write: if false; }
+  }
+}
